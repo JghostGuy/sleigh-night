@@ -896,7 +896,29 @@ function render(a) {
 // lights and floor.
 const bgCanvas = document.getElementById('bg'), bgx = bgCanvas.getContext('2d');
 const TREE_COLS = ['#ff5a5f', '#ffd166', '#5ee08a', '#6ec6ff'];
-const room = { img: null, w: 0, h: 0, k: 1, lights: [], treeLights: [], lamp: null, star: null, last: 0 };
+const room = { img: null, w: 0, h: 0, k: 1, lights: [], treeLights: [], lamp: null, star: null, cat: null, candle: null, last: 0 };
+
+// A ginger cat curled up asleep, in two breaths (body a touch fuller on the in-breath).
+function drawCat(r, breath) {
+  const on = new Set(), key = (x, y) => y * 32 + x, ry = 3.6 + breath * 0.45;
+  for (let y = 0; y < 12; y++) for (let x = 0; x < 22; x++) {
+    const body = ((x - 8.5) / 7.5) ** 2 + ((y - 7.4) / ry) ** 2 <= 1;
+    const head = (x - 16.5) ** 2 + (y - 6.2) ** 2 <= 3.4 * 3.4;
+    const ears = (y === 2 && (x === 14 || x === 18)) || (y === 3 && (x >= 14 && x <= 15 || x >= 17 && x <= 18));
+    const tail = (y === 10 && x >= 3 && x <= 13) || (y === 9 && x >= 1 && x <= 3);
+    if (body || head || ears || tail) on.add(key(x, y));
+  }
+  for (let y = 0; y < 12; y++) for (let x = 0; x < 22; x++) {
+    if (on.has(key(x, y))) {
+      const belly = y >= 9 && x > 3 && x < 14;
+      r(belly ? '#cf8f55' : x % 3 === 0 && y < 7 && x < 13 ? '#93582a' : '#b8743a', x, y, 1, 1);
+    } else if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => on.has(key(x + a, y + b)))) r('#120d1a', x, y, 1, 1);
+  }
+  r('#e0a0a0', 14, 3, 1, 1); r('#e0a0a0', 18, 3, 1, 1);          // inner ears
+  r('#2a1608', 14, 6, 2, 1); r('#2a1608', 17, 6, 2, 1);           // closed eyes
+  r('#e08a8a', 19, 7, 1, 1);                                     // nose
+}
+const CAT = [0, 1].map(b => layer(22, 12, r => drawCat(r, b)));
 
 function cane(r, x, y, flip) {                     // a candy cane, hook first, stripes every two pixels
   const pts = [[3, 2], [3, 1], [2, 0], [1, 0], [0, 1], [0, 2]];
@@ -926,7 +948,7 @@ function buildRoom() {
   const fl = win.y1 + 9;                                        // floor starts right where the window frame ends
   const k = Math.min(1.7, Math.max(1, fl / 180));               // bigger furniture on bigger screens
   const K = n => Math.round(n * k);
-  Object.assign(room, { w, h, k, lights: [], treeLights: [], lamp: null, star: null, last: 0 });
+  Object.assign(room, { w, h, k, lights: [], treeLights: [], lamp: null, star: null, cat: null, candle: null, last: 0 });
 
   room.img = layer(w, h, (r, g) => {
     const ww = win.x1 - win.x0, wh = win.y1 - win.y0, cx = (win.x0 + win.x1) / 2;
@@ -1015,45 +1037,79 @@ function buildRoom() {
         for (let x = qx, b = 0; x < qx + qw; x += sq, b++) r(patches[(a + b * 3) % 4], x, y, Math.min(sq, qx + qw - x), Math.min(sq, fl - K(5) - y));
       r('#0c0814', qx, mt - 2, qw, 1);
       stocking(r, bx + bedW - postW - 3, fl - fbH + 2, '#a82a36');
+      const cs = Math.max(1, Math.round(k));                     // the cat, asleep near the foot of the bed
+      room.cat = { x: bx + bedW - postW - K(8) - 22 * cs, y: mt + 2 - 12 * cs, s: cs };
+      // a small moonlit picture on the wall above the bed
+      const pw = K(30), ph = K(20), px = bx + Math.round((bedW - pw) / 2), py = fl - hbH - K(14) - ph;
+      if (py > 16) {
+        r('#120b08', px - 3, py - 3, pw + 6, ph + 6); r('#4e3422', px - 2, py - 2, pw + 4, ph + 4);
+        r('#202850', px, py, pw, ph);
+        for (let x = 0; x < pw; x++) { const hy = Math.round(ph * 0.62 + Math.sin(x / pw * 6) * ph * 0.12); r('#141a30', px + x, py + hy, 1, ph - hy); }
+        r('#e8e0c0', px + pw - K(9), py + K(4), K(4), K(4));
+      }
     }
 
-    // Dresser with a little lit tree, a snow globe and presents on the right
+    // Right of the window: a dresser with a candle and snow globe under a wreath, then a tall tree with presents
     const right = free3 - free2, dW = K(46), dH = K(26);
-    if (right >= dW + 4 && fl > 70) {
-      const withGifts = right >= dW + K(30);
-      const dx = free2 + Math.round((right - dW - (withGifts ? K(26) : 0)) / 2), dy = fl - dH;
+    const TH = Math.min(K(84), fl - 34), spread = TH / 64, treeW = Math.round(52 * spread) + 4;
+    const haveTree = TH > 36 && right >= treeW + 8;
+    const haveDresser = fl > 70 && right >= dW + 4 + (haveTree ? treeW + K(12) : 0);
+    let rx = free2 + Math.round((right - ((haveDresser ? dW + K(12) : 0) + (haveTree ? treeW : 0))) / 2);
+    if (haveDresser) {
+      const dx = rx, dy = fl - dH;
       r('#2e1e14', dx, dy, dW, dH); r('#4e3422', dx - 2, dy - 2, dW + 4, 2);
       for (let i = 1; i < 3; i++) r('#1e120a', dx + 1, dy + Math.round(dH * i / 3), dW - 2, 1);
       for (let i = 0; i < 3; i++) { const ky = dy + Math.round(dH * (i + 0.5) / 3); r('#c9a24a', dx + K(10), ky, 2, 1); r('#c9a24a', dx + dW - K(10) - 2, ky, 2, 1); }
-      // little tree in a pot on top
-      const TH = K(34), tc = dx + Math.round(dW * 0.62), base = dy - 4, top = base - TH;
-      r('#6a2a22', tc - K(4), base - 1, K(8), K(4) + 1);
-      const halfAt = [];
-      for (let t = 0; t < 3; t++) {
-        const ty = top + Math.round(t * TH / 3.4), th = Math.round(TH / 3 * 1.5), maxHalf = (5 + t * 4.5) * k;
-        for (let y = 0; y < th && ty + y < base - 1; y++) {
-          const half = Math.max(1, Math.round(maxHalf * (y + 2) / (th + 1))), yy = ty + y, cut = Math.ceil(half / 3);
-          r('#1a4a30', tc - half, yy, half * 2 + 1, 1); r('#123a24', tc + cut, yy, half - cut + 1, 1);
-          halfAt[yy] = Math.max(halfAt[yy] || 0, half);
-        }
-      }
-      const spot = () => {
-        for (let n = 0; n < 20; n++) {
-          const y = Math.round(top + 4 + rnd() * (TH - 8)), half = (halfAt[y] || 0) - 1;
-          if (half > 1) return { x: Math.round(tc - half + rnd() * half * 2), y };
-        }
-        return { x: tc, y: top + (TH >> 1) };
-      };
-      for (let i = 0; i < 10; i++) room.treeLights.push({ ...spot(), i });
-      r('#ffd166', tc - 1, top - 3, 3, 3); r('#ffd166', tc, top - 5, 1, 7); r('#ffd166', tc - 3, top - 2, 7, 1);
-      room.star = { x: tc, y: top - 2 };
       // snow globe
       const gr = K(4), gcx = dx + K(10), gcy = dy - 3 - gr;
       for (let y = -gr; y <= gr; y++) { const hw = Math.round(Math.sqrt(gr * gr - y * y)); r(y > gr / 3 ? '#c8d4ee' : '#7a8ab8', gcx - hw, gcy + y, hw * 2 + 1, 1); }
       r('#1a4a30', gcx - 1, gcy - 1, 2, 3); r('#e8eef8', gcx - gr + 1, gcy - gr + 1, 1, 1);
       r('#4e3422', gcx - gr, dy - 3, gr * 2 + 1, 2);
-      if (withGifts) [[4, 11, 9, '#8a2030', '#c9a24a'], [17, 8, 12, '#2a5a3a', '#d8d0e0'], [9, 9, 6, '#3e3a7a', '#c9a24a']]
-        .forEach(([ox, gw, gh, paper, ribbon]) => gift(r, dx + dW + K(ox), fl + 3 - gh, gw, gh, paper, ribbon));
+      // candle in a brass holder (its flame is drawn live)
+      const cdx = dx + dW - K(12), ch = K(7);
+      r('#8a6a2a', cdx - 2, dy - 3, 5, 1);
+      r('#e8dcc8', cdx - 1, dy - 3 - ch, 3, ch); r('#fff4e0', cdx - 1, dy - 3 - ch, 1, ch);
+      room.candle = { x: cdx, y: dy - 3 - ch };
+      // wreath on the wall above the dresser
+      const wr = K(9), wcx = dx + (dW >> 1), wcy = dy - K(32);
+      if (wcy - wr > 16) {
+        for (let y = -wr; y <= wr; y++) for (let x = -wr; x <= wr; x++) {
+          const dd = Math.sqrt(x * x + y * y);
+          if (dd <= wr && dd >= wr * 0.55) r((x * 7 + y * 3) % 5 === 0 ? '#2f7a4f' : (x + y) % 3 ? '#1f5a3a' : '#174a30', wcx + x, wcy + y, 1, 1);
+        }
+        for (let i = 0; i < 8; i++) { const a = i * 0.8 + 0.3, rr = wr * 0.78; r('#c8323c', wcx + Math.round(Math.cos(a) * rr), wcy + Math.round(Math.sin(a) * rr), 1, 1); }
+        r('#c8323c', wcx - 3, wcy + wr - 2, 7, 3); r('#c8323c', wcx - 2, wcy + wr + 1, 1, 3); r('#c8323c', wcx + 2, wcy + wr + 1, 1, 3);
+      }
+      rx += dW + K(12);
+    }
+    if (haveTree) {
+      const tc = rx + (treeW >> 1), potH = K(6), potW = K(14), base = fl + 1 - potH, top = base - TH;
+      r('#2e1e14', tc - 2, base - 4, 4, 5);
+      r('#6a2a22', tc - (potW >> 1), base, potW, potH); r('#8a3a2e', tc - (potW >> 1), base, potW, 1);
+      const halfAt = [];
+      for (let t = 0; t < 4; t++) {
+        const ty = top + Math.round(t * TH / 4.6), th = Math.round(TH / 4 * 1.55), maxHalf = (7 + t * 6.3) * spread;
+        for (let y = 0; y < th && ty + y < base - 2; y++) {
+          const half = Math.max(1, Math.round(maxHalf * (y + 2) / (th + 1))), yy = ty + y, cut = Math.ceil(half / 3);
+          r('#1a4a30', tc - half, yy, half * 2 + 1, 1); r('#123a24', tc + cut, yy, half - cut + 1, 1);
+          if (y === th - 1) r('#24603c', tc - half, yy, half * 2 + 1, 1);
+          halfAt[yy] = Math.max(halfAt[yy] || 0, half);
+        }
+      }
+      const spot = () => {
+        for (let n = 0; n < 20; n++) {
+          const y = Math.round(top + 5 + rnd() * (TH - 10)), half = (halfAt[y] || 0) - 2;
+          if (half > 1) return { x: Math.round(tc - half + rnd() * half * 2), y };
+        }
+        return { x: tc, y: top + (TH >> 1) };
+      };
+      for (let i = 0; i < 12; i++) { const { x, y } = spot(), col = ['#a82a36', '#c9a24a', '#4a6aa8'][i % 3]; r(col, x, y, 2, 2); r('#e8dcc8', x, y, 1, 1); }
+      for (let i = 0; i < 20; i++) room.treeLights.push({ ...spot(), i });
+      r('#ffd166', tc - 1, top - 4, 3, 3); r('#ffd166', tc, top - 6, 1, 7); r('#ffd166', tc - 3, top - 3, 7, 1);
+      room.star = { x: tc, y: top - 3 };
+      cane(r, tc + K(4), top + Math.round(TH * 0.5));
+      [[-24, 10, 8, '#8a2030', '#c9a24a'], [-13, 8, 11, '#2a5a3a', '#d8d0e0'], [8, 11, 7, '#3e3a7a', '#c9a24a'], [18, 7, 9, '#8a2030', '#d8d0e0']]
+        .forEach(([ox, gw, gh, paper, ribbon]) => gift(r, tc + K(ox), fl + 4 - K(gh), K(gw), K(gh), paper, ribbon));
     }
 
     // Warm fairy lights draped across the top of the wall
@@ -1080,6 +1136,18 @@ function drawRoomFrame(now) {
     const { x, y } = room.lamp, g = bgx.createRadialGradient(x, y, 2, x, y, 95 * room.k);
     g.addColorStop(0, `rgba(255,190,110,${0.3 + 0.02 * Math.sin(t * 5)})`); g.addColorStop(1, 'rgba(255,190,110,0)');
     bgx.fillStyle = g; bgx.fillRect(0, 0, room.w, room.h);
+  }
+  if (room.cat) {                                  // slow breaths, one every few seconds
+    const { x, y, s } = room.cat;
+    bgx.drawImage(CAT[Math.floor(t / 1.9) % 2], x, y, 22 * s, 12 * s);
+  }
+  if (room.candle) {
+    const { x, y } = room.candle, f = Math.sin(t * 11) + Math.sin(t * 7.3);
+    const g = bgx.createRadialGradient(x + 0.5, y - 2, 1, x + 0.5, y - 2, 34 * room.k);
+    g.addColorStop(0, `rgba(255,190,110,${0.28 + 0.04 * f})`); g.addColorStop(1, 'rgba(255,190,110,0)');
+    bgx.fillStyle = g; bgx.fillRect(x - 40 * room.k, y - 40 * room.k, 80 * room.k, 80 * room.k);
+    bgx.fillStyle = '#ff9a3a'; bgx.fillRect(x, y - 3, 1, 3);
+    bgx.fillStyle = '#ffe08a'; bgx.fillRect(x, y - (f > 0 ? 3 : 2), 1, 1);
   }
   for (const b of room.lights) {                   // warm white, softly breathing rather than blinking
     const a = 0.55 + 0.45 * Math.sin(t * 1.8 + b.i * 1.7);
