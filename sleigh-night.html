@@ -7,7 +7,7 @@
 <meta name="description" content="A one-button pixel-art Christmas flying game: keep Santa's sleigh aloft between lamplit towers, collect presents and get on the world top ten.">
 <style>
   html,body{margin:0;height:100%;background:#0b1026;overflow:hidden}
-  body{display:grid;place-items:center}
+  body{display:grid;justify-items:center;align-items:start}
   canvas{display:block;image-rendering:pixelated;touch-action:none;cursor:pointer}
   #bg{position:fixed;left:0;top:0;pointer-events:none}
   #c{position:relative;z-index:1}
@@ -47,6 +47,8 @@ function resize() {
   canvas.width = W * S; canvas.height = H * S;
   canvas.style.width = W * S / d + 'px';
   canvas.style.height = H * S / d + 'px';
+  // Sit the window a little high on the wall, so the floor of the room shows below it
+  canvas.style.marginTop = Math.round(Math.max(0, innerHeight - H * S / d) * 0.3) + 'px';
 }
 addEventListener('resize', resize);
 resize();
@@ -921,7 +923,7 @@ function buildRoom() {
   const win = { x0: Math.round(rc.left * d / S), y0: Math.round(rc.top * d / S), x1: Math.round(rc.right * d / S), y1: Math.round(rc.bottom * d / S) };
   let seed = 7;
   const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-  const fl = h - Math.max(14, Math.round(h * 0.14));            // where the floor starts
+  const fl = win.y1 + 9;                                        // floor starts right where the window frame ends
   const k = Math.min(1.7, Math.max(1, fl / 180));               // bigger furniture on bigger screens
   const K = n => Math.round(n * k);
   Object.assign(room, { w, h, k, lights: [], treeLights: [], lamp: null, star: null, last: 0 });
@@ -958,12 +960,11 @@ function buildRoom() {
     g.fillStyle = 'rgba(170,195,255,0.10)';
     g.beginPath(); g.moveTo(win.x0, fl); g.lineTo(win.x1, fl); g.lineTo(win.x1 + 50 * k, h); g.lineTo(win.x0 - 50 * k, h); g.closePath(); g.fill();
 
-    // Dark wooden window frame and sill
+    // Dark wooden window frame, its bottom resting on the skirting board
     r('#120b08', win.x0 - 6, win.y0 - 6, ww + 12, wh + 12);
     r('#3a2618', win.x0 - 5, win.y0 - 5, ww + 10, wh + 10);
     r('#4e3422', win.x0 - 5, win.y0 - 5, ww + 10, 1);
     r('#120b08', win.x0 - 1, win.y0 - 1, ww + 2, wh + 2);
-    if (win.y1 + 6 < h) { r('#120b08', win.x0 - 10, win.y1 + 5, ww + 20, 5); r('#5a3c26', win.x0 - 10, win.y1 + 5, ww + 20, 1); }
 
     // Velvet curtains, gathered by gold tie-backs
     const cw = Math.round(Math.min(24 * k, Math.max(0, win.x0 - 10)));
