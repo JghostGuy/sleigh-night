@@ -582,21 +582,49 @@ async function loadBoard() {
   }
 }
 loadBoard();
-function onlineQualifies(s) {
+// A secret, random code for this browser. The database keeps one entry per code (it stores only a
+// scrambled copy), so a new personal best replaces your old entry instead of adding a duplicate.
+const PLAYER = (() => {
+  const make = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join('');
+  try {
+    let id = localStorage.getItem('sleigh-night-player');
+    if (!/^[0-9a-f]{64}$/.test(id || '')) { id = make(); localStorage.setItem('sleigh-night-player', id); }
+    return id;
+  } catch { return make(); }
+})();
+function onlineQualifies(s) {                      // only a new personal best goes to the world board
   const rows = net.rows;
-  return s > 0 && (!rows || rows.length < BOARD_SIZE || s > rows[rows.length - 1].s);
+  return newBest && s > 0 && (!rows || rows.length < BOARD_SIZE || s > rows[rows.length - 1].s);
 }
 async function saveOnline(row) {
   net.saving = true; net.failed = false;
   try {
-    const made = await supabase('scores', {
-      method: 'POST', headers: { Prefer: 'return=representation' },
-      body: JSON.stringify({ name: row.n, score: row.s, presents: row.p })
+    const id = await supabase('rpc/submit_score', {
+      method: 'POST',
+      body: JSON.stringify({ p_name: row.n, p_score: row.s, p_presents: row.p, p_player: PLAYER })
     });
-    net.myId = Array.isArray(made) && made[0] ? made[0].id : null;
+    net.myId = typeof id === 'number' ? id : null;
     await loadBoard();
   } catch { net.failed = true; }
   net.saving = false;
+}
+
+// ---------- Sharing a score ----------
+const SHARE_BTN = { x: 66, y: 197, w: 48, h: 12 };
+let shareMsg = '', shareMsgUntil = 0;
+async function shareScore() {
+  const url = new URL('./', location.href).href;
+  const text = `I scored ${score} in Sleigh Night! Can you beat it?`;
+  try {
+    if (navigator.share && location.protocol === 'https:') { await navigator.share({ title: 'Sleigh Night', text, url }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }   // closed the share sheet: nothing to say
+  try { await navigator.clipboard.writeText(text + ' ' + url); shareMsg = 'LINK COPIED'; }
+  catch { shareMsg = 'COULD NOT SHARE'; }
+  shareMsgUntil = ticks + 120;
+}
+function onShareButton(gx, gy) {
+  const b = SHARE_BTN;
+  return state === 'over' && !entry && gx >= b.x - 2 && gx <= b.x + b.w + 2 && gy >= b.y - 3 && gy <= b.y + b.h + 3;
 }
 
 function finishRun() {                             // called once the team lands in the snow
@@ -683,17 +711,21 @@ function drawGameOver() {
   else if (!rows.length) text('NO SCORES YET', W / 2, 140, 1, '#8fa6d4');
   rows.forEach((r, i) => {
     const mine = world ? net.myId != null && r.id === net.myId : i === highlight;
-    const yy = 113 + i * 9, col = mine ? '#ffd166' : '#f5e6c8';
-    if (mine) { ctx.fillStyle = 'rgba(255,209,102,.18)'; ctx.fillRect(32, yy - 2, 116, 9); }
+    const yy = 112 + i * 8, col = mine ? '#ffd166' : '#f5e6c8';
+    if (mine) { ctx.fillStyle = 'rgba(255,209,102,.18)'; ctx.fillRect(32, yy - 2, 116, 8); }
     text(String(i + 1), 44, yy, 1, mine ? col : '#8fa6d4');
     text(r.n, 78, yy, 1, col);
     text(String(r.s), 126, yy, 1, col);
   });
   if (world) {
-    const note = net.saving ? 'SAVING' : net.failed ? 'COULD NOT SAVE' : '';
-    if (note) text(note, W / 2, 203, 1, '#8fa6d4');
+    const note = net.saving ? 'SAVING' : net.failed ? 'COULD NOT SAVE' : !newBest && score > 0 ? 'BEAT YOUR BEST TO SUBMIT' : '';
+    if (note) text(note, W / 2, 190, 1, '#8fa6d4');
   }
-  text('TAP TO FLY AGAIN', W / 2, 212, 1, '#b9a8e0');
+  const b = SHARE_BTN, msg = ticks < shareMsgUntil ? shareMsg : '';
+  ctx.fillStyle = '#2f9e5f'; ctx.fillRect(b.x, b.y, b.w, b.h);
+  if (msg) text(msg, W / 2, b.y + 15, 1, '#ffd166');
+  text('SHARE', b.x + b.w / 2, b.y + 4, 1, '#f7f4ff');
+  text('TAP TO FLY AGAIN', W / 2, msg ? 220 : 214, 1, '#b9a8e0');
 }
 
 function press() {
@@ -893,11 +925,15 @@ addEventListener('pointerdown', e => {
   if (e.button) return;
   e.preventDefault(); wake();
   if (onMuteButton(e)) return setMuted(!muted);
-  if (entry) {
-    const r = canvas.getBoundingClientRect();
-    return entryTap((e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H);
-  }
+  const r = canvas.getBoundingClientRect();
+  const gx = (e.clientX - r.left) / r.width * W, gy = (e.clientY - r.top) / r.height * H;
+  if (entry) return entryTap(gx, gy);
+  if (onShareButton(gx, gy)) return;              // handled on click: phones only allow sharing from a full tap
   press();
+});
+addEventListener('click', e => {
+  const r = canvas.getBoundingClientRect();
+  if (onShareButton((e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H)) shareScore();
 });
 addEventListener('keydown', e => {
   if (entry) return entryKey(e);                    // typing initials takes every key
@@ -906,6 +942,7 @@ addEventListener('keydown', e => {
   else if (e.code === 'KeyM') setMuted(!muted);
   else if (e.code === 'KeyN') { musicOn = !musicOn; try { localStorage.setItem('sleigh-night-music', musicOn ? 'on' : 'off'); } catch {} }
   else if (e.code === 'KeyP' && state === 'fly') paused = !paused;
+  else if (e.code === 'KeyS' && state === 'over') shareScore();
 });
 addEventListener('blur', () => { if (state === 'fly') paused = true; });
 </script>
