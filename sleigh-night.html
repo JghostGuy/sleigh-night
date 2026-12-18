@@ -9,10 +9,13 @@
   html,body{margin:0;height:100%;background:#0b1026;overflow:hidden}
   body{display:grid;place-items:center}
   canvas{display:block;image-rendering:pixelated;touch-action:none;cursor:pointer}
+  #bg{position:fixed;left:0;top:0;pointer-events:none}
+  #c{position:relative;z-index:1}
 </style>
 </head>
 <body>
-<canvas id="c" aria-label="Sleigh Night. Press space, click or tap to fly."></canvas>
+<canvas id="bg" aria-hidden="true"></canvas>
+<canvas id="c"aria-label="Sleigh Night. Press space, click or tap to fly."></canvas>
 <script>
 'use strict';
 
@@ -885,6 +888,177 @@ function render(a) {
   if (flash) { ctx.fillStyle = `rgba(255,233,176,${flash * 0.1})`; ctx.fillRect(0, 0, W, H); }
 }
 
+// ---------- The room around the game: a cosy living room in the same chunky pixels ----------
+// The game sits in a wooden window frame. Fireplace on the left, tree on the right, lights across the top;
+// each is drawn only where there's room for it, so phones mostly just get the floor and lights.
+const bgCanvas = document.getElementById('bg'), bgx = bgCanvas.getContext('2d');
+const BULB_COLS = ['#ff5a5f', '#ffd166', '#5ee08a', '#6ec6ff', '#ff9ad5'];
+const room = { img: null, w: 0, h: 0, lights: [], treeLights: [], fire: null, glow: null, star: null, last: 0 };
+
+function cane(r, x, y, flip) {                     // a candy cane, hook first, stripes every two pixels
+  const pts = [[3, 2], [3, 1], [2, 0], [1, 0], [0, 1], [0, 2]];
+  for (let i = 3; i <= 14; i++) pts.push([0, i]);
+  pts.forEach(([px, py], i) => r(i >> 1 & 1 ? '#f7f4ff' : '#e03a3a', x + (flip ? 3 - px : px), y + py, 1, 1));
+}
+function gift(r, x, y, w, h, paper, ribbon) {
+  r('#1d1436', x - 1, y - 1, w + 2, h + 2);
+  r(paper, x, y, w, h);
+  r(ribbon, x + (w >> 1) - 1, y, 2, h); r(ribbon, x, y + (h >> 1), w, 1);
+  r(ribbon, x + (w >> 1) - 3, y - 2, 2, 2); r(ribbon, x + (w >> 1) + 1, y - 2, 2, 2);
+}
+
+function buildRoom() {
+  const d = window.devicePixelRatio || 1;
+  const w = Math.ceil(innerWidth * d / S), h = Math.ceil(innerHeight * d / S);
+  bgCanvas.width = w; bgCanvas.height = h;
+  bgCanvas.style.width = w * S / d + 'px'; bgCanvas.style.height = h * S / d + 'px';
+  const rc = canvas.getBoundingClientRect();
+  const win = { x0: Math.round(rc.left * d / S), y0: Math.round(rc.top * d / S), x1: Math.round(rc.right * d / S), y1: Math.round(rc.bottom * d / S) };
+  let seed = 7;
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  Object.assign(room, { w, h, lights: [], treeLights: [], fire: null, glow: null, star: null, last: 0 });
+
+  room.img = layer(w, h, r => {
+    const fl = h - Math.max(18, Math.round(h * 0.2));          // where the floor starts
+
+    // Striped wallpaper with little gold flecks
+    r('#4a1a24', 0, 0, w, fl);
+    for (let x = 0; x < w; x += 8) r('#561f2c', x, 0, 3, fl);
+    for (let y = 6, n = 0; y < fl - 6; y += 12, n++) for (let x = (n % 2) * 4 + 1; x < w; x += 8) r('#7a3a2a', x, y, 1, 1);
+
+    // Hardwood floor: staggered planks with a little grain
+    const woods = ['#8a5530', '#7d4a29', '#94603a', '#83502c'];
+    for (let y = fl, row = 0; y < h; y += 5, row++) {
+      r('#5c3219', 0, y, w, 1);
+      for (let x = -((row * 13) % 31), k = 0; x < w; x += 31, k++) {
+        r(woods[(row + k) % 4], x, y + 1, 31, 4);
+        r('#5c3219', x, y + 1, 1, 4);
+        r('#a06a40', x + 4 + (row * 7 + k * 5) % 18, y + 2, 7, 1);
+      }
+    }
+    r('#2a140c', 0, fl - 4, w, 4); r('#6b3a22', 0, fl - 4, w, 1);      // skirting board
+
+    // Wooden window frame around the game
+    const ww = win.x1 - win.x0, wh = win.y1 - win.y0;
+    r('#3b2213', win.x0 - 5, win.y0 - 5, ww + 10, wh + 10);
+    r('#6b4126', win.x0 - 4, win.y0 - 4, ww + 8, wh + 8);
+    r('#3b2213', win.x0 - 1, win.y0 - 1, ww + 2, wh + 2);
+    if (win.y1 + 5 < h) { r('#3b2213', win.x0 - 9, win.y1 + 4, ww + 18, 4); r('#8a5a36', win.x0 - 9, win.y1 + 4, ww + 18, 1); }
+
+    // Fireplace, stockings and candy canes, left of the window
+    const k = Math.min(1.6, Math.max(1, fl / 190));             // bigger furniture on bigger screens
+    const left = win.x0 - 9;
+    if (left >= Math.round(56 * k) + 6 && fl > 70) {
+      const FW = Math.round(56 * k) & ~1, FH = Math.round(44 * k), fx = Math.round((left - FW) / 2), fy = fl - FH;
+      r('#7a2e22', fx, fy, FW, FH);
+      for (let y = fy, i = 0; y < fl; y += 4, i++) {
+        r('#5a1f17', fx, y, FW, 1);
+        for (let x = fx + (i % 2) * 4; x < fx + FW; x += 8) r('#5a1f17', x, y, 1, 4);
+      }
+      r('#3b2213', fx - 5, fy - 6, FW + 10, 6); r('#6b4126', fx - 5, fy - 6, FW + 10, 1);   // mantel
+      const ox = fx + 10, oy = fy + 14, ow = FW - 20, oh = FH - 14;
+      for (let y = 0; y < oh; y++) { const inset = y < 4 ? 4 - y : 0; r('#120a08', ox + inset, oy + y, ow - inset * 2, 1); }
+      r('#6d6460', fx - 7, fl, FW + 14, 3); r('#8b8380', fx - 7, fl, FW + 14, 1);         // hearth
+      room.fire = { x: ox + 3, y: oy + 4, w: ow - 6, h: oh - 6 };
+      room.glow = { x: fx + FW / 2, y: oy + oh - 6 };
+      [[fx + 5, '#c8323c'], [fx + FW / 2 - 4, '#2f8a4f'], [fx + FW - 15, '#c8323c']].forEach(([x, col], i) => {
+        r(col, x + 1, fy + 3, 5, 8);                                  // leg
+        r(col, x + 1, fy + 9, 9, 4);                                  // foot
+        r('#1d1436', x + 1, fy + 13, 9, 1);
+        if (i === 1) { r('#f7f4ff', x + 1, fy + 6, 5, 1); r('#f7f4ff', x + 6, fy + 10, 3, 1); }
+        r('#f7f4ff', x, fy, 7, 3);                                    // fluffy cuff
+      });
+      cane(r, fx + 1, fy - 21); cane(r, fx + 5, fy - 20); cane(r, fx + FW - 6, fy - 21, true);
+    }
+
+    // Christmas tree with baubles, lights, a star and presents, right of the window
+    const right = w - (win.x1 + 9);
+    const TH = Math.min(Math.round(64 * k), fl - 24);
+    if (right >= Math.round(50 * k) && TH > 30) {
+      const tc = Math.round(win.x1 + 9 + right / 2), base = fl - 2, top = base - TH, spread = TH / 64;
+      r('#4a2a14', tc - 3, base - 4, 6, 6);
+      r('#7a2e22', tc - 7, base + 1, 14, 5); r('#9a3e2e', tc - 7, base + 1, 14, 1);   // pot
+      const halfAt = [];
+      for (let t = 0; t < 4; t++) {
+        const ty = top + Math.round(t * TH / 4.6), th = Math.round(TH / 4 * 1.55), maxHalf = (7 + t * 6) * spread;
+        for (let y = 0; y < th && ty + y < base - 3; y++) {
+          const half = Math.max(1, Math.round(maxHalf * (y + 2) / (th + 1)));
+          const yy = ty + y, cut = Math.ceil(half / 3);
+          r('#1f5a3a', tc - half, yy, half * 2 + 1, 1);
+          r('#174a30', tc + cut, yy, half - cut + 1, 1);
+          if (y === th - 1 || ty + y + 1 >= base - 3) r('#2f7a4f', tc - half, yy, half * 2 + 1, 1);
+          halfAt[yy] = Math.max(halfAt[yy] || 0, half);
+        }
+      }
+      const spot = () => {
+        for (let tries = 0; tries < 20; tries++) {
+          const y = Math.round(top + 6 + rnd() * (TH - 12)), half = (halfAt[y] || 0) - 2;
+          if (half > 1) return { x: Math.round(tc - half + rnd() * half * 2), y };
+        }
+        return { x: tc, y: top + TH / 2 | 0 };
+      };
+      for (let i = 0; i < 9; i++) {
+        const { x, y } = spot(), col = ['#d8343f', '#ffd166', '#6ec6ff'][i % 3];
+        r(col, x, y, 2, 2); r('#fff6d0', x, y, 1, 1);
+      }
+      for (let i = 0; i < 14; i++) room.treeLights.push({ ...spot(), i });
+      r('#ffd166', tc - 1, top - 4, 3, 3); r('#ffd166', tc, top - 6, 1, 7); r('#ffd166', tc - 3, top - 3, 7, 1);   // star
+      room.star = { x: tc, y: top - 3 };
+      [[-24, 10, 8, '#d8343f', '#ffd166'], [-13, 8, 11, '#37b06c', '#f7f4ff'], [6, 12, 7, '#ffd166', '#d8343f'], [16, 7, 9, '#6ec6ff', '#f7f4ff']]
+        .forEach(([dx, gw, gh, paper, ribbon]) => gift(r, tc + dx, fl + 4 - gh, gw, gh, paper, ribbon));
+      cane(r, tc + 3, top + Math.round(TH * 0.45));             // a candy cane hung on the tree
+    }
+
+    // String lights across the top of the wall
+    for (let x0 = -10; x0 < w; x0 += 40) for (let i = 0; i <= 40; i++) {
+      const x = x0 + i, y = 2 + Math.round(Math.sin(i / 40 * Math.PI) * 6);
+      r('#1c2a1c', x, y, 1, 1);
+      if (i % 5 === 2) room.lights.push({ x, y: y + 1, i: room.lights.length });
+    }
+  });
+}
+
+// The moving parts, redrawn about ten times a second: twinkling bulbs, the star and the fire.
+function drawRoomFrame(now) {
+  if (!room.img) return;
+  const t = now / 1000;
+  bgx.imageSmoothingEnabled = false;
+  bgx.drawImage(room.img, 0, 0);
+  if (room.glow) {                                 // warm firelight spilling into the room
+    const { x, y } = room.glow, g = bgx.createRadialGradient(x, y, 2, x, y, 80);
+    g.addColorStop(0, `rgba(255,150,60,${0.24 + 0.05 * Math.sin(t * 7)})`); g.addColorStop(1, 'rgba(255,150,60,0)');
+    bgx.fillStyle = g; bgx.fillRect(0, 0, room.w, room.h);
+  }
+  const bulb = (b, rate) => {
+    const on = (Math.floor(t * rate) + b.i) % 4 !== 0, col = BULB_COLS[b.i % BULB_COLS.length];
+    if (on) { bgx.globalAlpha = 0.3; bgx.fillStyle = col; bgx.fillRect(b.x - 1, b.y - 1, 4, 4); bgx.globalAlpha = 1; }
+    bgx.fillStyle = on ? col : '#3a2a30'; bgx.fillRect(b.x, b.y, 2, 2);
+  };
+  room.lights.forEach(b => bulb(b, 1.6));
+  room.treeLights.forEach(b => bulb(b, 2.3));
+  if (room.star) { bgx.globalAlpha = 0.25 + 0.15 * Math.sin(t * 3); bgx.fillStyle = '#ffd166'; bgx.fillRect(room.star.x - 4, room.star.y - 4, 9, 9); bgx.globalAlpha = 1; }
+  const f = room.fire;
+  if (f) {
+    const by = f.y + f.h;
+    for (let x = 0; x < f.w; x++) {
+      const n = Math.sin(x * 0.9 + t * 9) * 0.5 + Math.sin(x * 0.37 - t * 6.3) * 0.5;
+      const fh = Math.max(1, Math.round(f.h * Math.sin(Math.PI * (x + 0.5) / f.w) * (0.6 + 0.35 * n)));
+      bgx.fillStyle = '#d8452a'; bgx.fillRect(f.x + x, by - fh, 1, fh);
+      bgx.fillStyle = '#f29a3a'; bgx.fillRect(f.x + x, by - Math.round(fh * 0.66), 1, Math.round(fh * 0.66));
+      bgx.fillStyle = '#ffd76a'; bgx.fillRect(f.x + x, by - Math.round(fh * 0.33), 1, Math.round(fh * 0.33));
+    }
+    bgx.fillStyle = '#ffd76a';                     // a few sparks
+    for (let i = 0; i < 3; i++) {
+      const p = (t * 0.8 + i / 3) % 1;
+      bgx.fillRect(f.x + Math.round(f.w * (0.3 + 0.4 * Math.sin(i * 2.1 + t))), Math.round(by - f.h * 0.7 - p * 8), 1, 1);
+    }
+    bgx.fillStyle = '#4a2a14'; bgx.fillRect(f.x - 1, by - 2, f.w + 2, 3);       // logs
+    bgx.fillStyle = '#2a160a'; bgx.fillRect(f.x + 2, by - 3, f.w - 4, 1);
+  }
+}
+buildRoom();
+addEventListener('resize', buildRoom);
+
 // ---------- Fixed-timestep loop: identical physics on 60, 120 or 144 Hz screens ----------
 let last = performance.now(), acc = 0;
 function frame(now) {
@@ -892,6 +1066,7 @@ function frame(now) {
   last = now;
   while (acc >= STEP) { step(); acc -= STEP; }
   render(acc / STEP);
+  if (now - room.last > 100) { room.last = now; drawRoomFrame(now); }
   music.update();
   requestAnimationFrame(frame);
 }
