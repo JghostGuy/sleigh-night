@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>Sleigh Night</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath fill='%231d1436' d='M3 1h4v1h2V1h4v4h2v10H1V5h2z'/%3E%3Cpath fill='%23ffd166' d='M4 2h2v1h1v2H4zM10 2h2v3H9V3h1z'/%3E%3Cpath fill='%23e0404a' d='M2 6h5v2H2zM9 6h5v2H9z'/%3E%3Cpath fill='%23c8323c' d='M3 9h4v5H3zM9 9h4v5H9z'/%3E%3Cpath fill='%23ffd166' d='M7 5h2v9H7z'/%3E%3Cpath fill='%23ffb0b4' d='M2 6h5v1H2zM9 6h4v1H9z'/%3E%3C/svg%3E">
 <meta name="description" content="A one-button pixel-art Christmas flying game: keep Santa's sleigh aloft between lamplit towers, collect presents and get on the world top ten.">
 <style>
   html,body{margin:0;height:100%;background:#0b1026;overflow:hidden}
@@ -556,7 +557,7 @@ const SUPABASE = {
   url: 'https://yeyuwhaklmgncmecpudn.supabase.co',
   key: 'sb_publishable_W0823eHXlxe6ORIrtY6JPA_nKwLAJVM'   // the publishable key: it is meant to be in web pages
 };
-const net = { rows: null, status: 'off', saving: false, failed: false, myId: null };
+const net = { rows: null, status: 'off', saving: false, failed: false, myId: null, runId: null };
 const online = () => net.status !== 'off' && net.status !== 'error';
 function cleanRow(d) {                             // other players' rows are untrusted: keep only what we draw
   const n = String(d?.name ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
@@ -597,16 +598,24 @@ const PLAYER = (() => {
     return id;
   } catch { return make(); }
 })();
-function onlineQualifies(s) {                      // only a new personal best goes to the world board
+// Each flight gets a one-time ticket from the server as it starts. The server later checks the score
+// against the time since that ticket was issued, so a score can't be faked faster than it could be flown.
+function startRun() {
+  net.runId = null;
+  if (!online()) return;
+  supabase('rpc/start_run', { method: 'POST', body: JSON.stringify({ p_player: PLAYER }) })
+    .then(id => { if (typeof id === 'string' && state !== 'ready') net.runId = id; }, () => {});
+}
+function onlineQualifies(s) {                      // only a new personal best, from a ticketed flight
   const rows = net.rows;
-  return newBest && s > 0 && (!rows || rows.length < BOARD_SIZE || s > rows[rows.length - 1].s);
+  return newBest && !!net.runId && s > 0 && (!rows || rows.length < BOARD_SIZE || s > rows[rows.length - 1].s);
 }
 async function saveOnline(row) {
   net.saving = true; net.failed = false;
   try {
-    const id = await supabase('rpc/submit_score', {
+    const id = await supabase('rpc/submit_run', {
       method: 'POST',
-      body: JSON.stringify({ p_name: row.n, p_score: row.s, p_presents: row.p, p_player: PLAYER })
+      body: JSON.stringify({ p_run: row.run, p_name: row.n, p_score: row.s, p_passed: row.t, p_presents: row.p })
     });
     net.myId = typeof id === 'number' ? id : null;
     await loadBoard();
@@ -644,7 +653,8 @@ function saveEntry() {
   if (online()) {
     lastName = name; entry = null; overAt = ticks;
     try { localStorage.setItem('sleigh-night-initials', name); } catch {}
-    saveOnline({ n: name, s: score, p: coinCount });
+    saveOnline({ n: name, s: score, p: coinCount, t: passed, run: net.runId });
+    net.runId = null;                              // tickets work once
     return;
   }
   const row = { n: name, s: score, p: coinCount };
@@ -737,7 +747,7 @@ function press() {
   if (paused) { paused = false; return; }
   if (state === 'over') { if (!entry && ticks - overAt > 25) reset(); return; }
   if (state === 'fall') return;
-  if (state === 'ready') { state = 'fly'; addTower(scroll + W + 60); }
+  if (state === 'ready') { state = 'fly'; addTower(scroll + W + 60); startRun(); }
   vy = TUNE.flap;
   flapAge = 0;
   sfx.flap();
